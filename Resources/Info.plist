@@ -21,7 +21,7 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Overdub listens only while you hold the dictation key.</string>
+    <string>Overdub listens only while dictation is on.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Speech is turned into text on this Mac. Nothing is sent anywhere.</string>
 </dict>
