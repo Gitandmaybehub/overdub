@@ -102,7 +102,7 @@ for checks that need Accessibility or Microphone permissions.
     .build/debug/Overdub --selfcheck         # 12 shaping rules, no permissions needed
     .build/debug/Overdub --clipcheck         # 13 history checks: order, dedupe, cap, disk, pasteboard, permissions (clears history.json)
     .build/debug/Overdub --barcheck          # sample speech bar preview (--pin X,Y holds position)
-    .build/debug/Overdub --barcheck --edges  # 7 bar layout, edge flip, and restart checks
+    .build/debug/Overdub --barcheck --edges  # 8 bar fade in, layout, edge flip, and restart checks
     ~/Applications/Overdub.app/Contents/MacOS/Overdub --check
                                              # Accessibility, Microphone, and focused field
     ~/Applications/Overdub.app/Contents/MacOS/Overdub --togglecheck
