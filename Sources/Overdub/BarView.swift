@@ -99,6 +99,10 @@ final class BarView: NSView {
         label.frame = NSRect(x: 66, y: 11, width: frame.width - 78, height: 17)
         label.autoresizingMask = [.width]
         addSubview(label)
+
+        // Clear until appear() fades it in, so the full capsule never flashes
+        // before the fade, and appear() can tell a new view from a shown one.
+        alphaValue = 0
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -113,11 +117,15 @@ final class BarView: NSView {
             return
         }
         alphaValue = 0
-        NSAnimationContext.runAnimationGroup { c in
+        NSAnimationContext.runAnimationGroup({ c in
             c.duration = 0.18
             c.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().alphaValue = 1
-        }
+        }, completionHandler: { [weak self] in
+            // The window opened with a clear capsule, so its shadow was
+            // measured from nothing. Measure it again now that it shows.
+            MainActor.assumeIsolated { self?.window?.invalidateShadow() }
+        })
         // A transform set inside NSAnimationContext jumps instead of easing,
         // because the layer is not the animator proxy. Animate the layer.
         // AppKit owns this layer's geometry, so the anchor is left alone and

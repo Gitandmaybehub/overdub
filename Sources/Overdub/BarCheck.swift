@@ -65,9 +65,15 @@ enum BarCheck {
         let b = SpeechBar()
         var fails = 0
 
+        // A new capsule fades and pops in. The guard in appear() once took
+        // every new view for one already on screen, so it never did.
+        b.show()
+        let pops = b.animationKeysForTest.contains("pop")
+        if !pops { fails += 1 }
+        print("\(pops ? "ok  " : "FAIL") a new bar animates in (found \(b.animationKeysForTest))")
+
         // Does cancelVanish actually stop the fade, or does the running
         // animation keep pulling opacity to zero?
-        b.show()
         b.hide()                       // fade begins
         b.show()                       // cancel it
         let anims = b.animationKeysForTest
