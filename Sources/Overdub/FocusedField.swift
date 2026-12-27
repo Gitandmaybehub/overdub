@@ -82,10 +82,11 @@ enum FocusedField {
         guard let rangeVal = attr(el, kAXSelectedTextRangeAttribute) else { return nil }
 
         var r = CFRange()
-        guard AXValueGetValue(rangeVal as! AXValue, .cfRange, &r) else { return nil }
+        guard CFGetTypeID(rangeVal) == AXValueGetTypeID(),
+              AXValueGetValue(rangeVal as! AXValue, .cfRange, &r) else { return nil }
 
         let ns = full as NSString
-        guard r.location >= 0, r.location + r.length <= ns.length else { return nil }
+        guard r.location >= 0, r.length >= 0, r.location <= ns.length, r.length <= ns.length - r.location else { return nil }
 
         return EditContext(
             before: ns.substring(to: r.location),
@@ -103,13 +104,14 @@ enum FocusedField {
            AXUIElementSetAttributeValue(el, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success {
             return true
         }
+        guard let current = focusedElement(), CFEqual(current, el) else { return false }
         return typeText(text)
     }
 
     /// ponytail: one CGEvent per chunk, not per character. Unicode safe.
     static func typeText(_ text: String) -> Bool {
         guard let src = CGEventSource(stateID: .combinedSessionState) else { return false }
-        for chunk in Array(text.utf16).chunked(into: 20) {
+        for chunk in unicodeChunks(text) {
             guard let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
                   let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { return false }
             var buf = chunk
@@ -125,10 +127,18 @@ enum FocusedField {
     static func frontAppName() -> String {
         NSWorkspace.shared.frontmostApplication?.localizedName ?? "unknown"
     }
-}
 
-extension Array {
-    func chunked(into size: Int) -> [[Element]] {
-        stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
+    /// Never send the two halves of a Unicode scalar in separate events.
+    static func unicodeChunks(_ text: String) -> [[UInt16]] {
+        let units = Array(text.utf16)
+        var chunks: [[UInt16]] = []
+        var start = 0
+        while start < units.count {
+            var end = min(start + 20, units.count)
+            if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end -= 1 }
+            chunks.append(Array(units[start..<end]))
+            start = end
+        }
+        return chunks
     }
 }

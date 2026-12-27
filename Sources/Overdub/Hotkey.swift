@@ -1,6 +1,5 @@
 import Foundation
 import AppKit
-import Carbon.HIToolbox
 
 /// Two shortcuts on one event tap:
 /// right Option taps to start and stop dictation,
@@ -24,8 +23,14 @@ enum Hotkey {
                                         place: .headInsertEventTap,
                                         options: .listenOnly,
                                         eventsOfInterest: CGEventMask(mask),
-                                        callback: { _, _, event, _ in
-                                            Hotkey.handle(event)
+                                        callback: { _, type, event, _ in
+                                            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                                                DispatchQueue.main.async {
+                                                    if let tap = Hotkey.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                                                }
+                                            } else {
+                                                Hotkey.handle(event)
+                                            }
                                             return Unmanaged.passUnretained(event)
                                         },
                                         userInfo: nil) else { return false }
@@ -36,16 +41,18 @@ enum Hotkey {
         return true
     }
 
-    /// flagsChanged fires twice per press, once on the way down and once on
-    /// release. Only the down edge counts, otherwise a single press starts
-    /// and immediately stops dictation.
+    /// Handles Command Shift V and right Option. flagsChanged fires on both
+    /// press and release, so right Option is debounced with a 0.4s window
+    /// instead of inspecting modifier state bits.
     private nonisolated static func handle(_ event: CGEvent) {
         let code = event.getIntegerValueField(.keyboardEventKeycode)
 
         // Command Shift V opens the history. V is keycode 9.
         if event.type == .keyDown, code == 9 {
             let f = event.flags
-            if f.contains(.maskCommand) && f.contains(.maskShift) {
+            let modifiers: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn]
+            if f.intersection(modifiers) == [.maskCommand, .maskShift],
+               event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { historyHandler?() }
                 }

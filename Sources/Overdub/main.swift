@@ -18,6 +18,8 @@ if CommandLine.arguments.contains("--clipcheck") {
 }
 
 if CommandLine.arguments.contains("--togglecheck") {
+    guard let dev = requestedDevice(CommandLine.arguments) else { print("Missing loopback --device"); exit(2) }
+    Dictation.forcedInputDeviceID = dev
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     MainActor.assumeIsolated {
@@ -28,7 +30,17 @@ if CommandLine.arguments.contains("--togglecheck") {
     app.run()
 }
 
+func requestedDevice(_ args: [String]) -> UInt32? {
+    guard let i = args.firstIndex(of: "--device") else { return nil }
+    guard i + 1 < args.count, let id = UInt32(args[i + 1]), id != 0 else {
+        print("Invalid input device")
+        exit(2)
+    }
+    return id
+}
+
 if CommandLine.arguments.contains("--miccheck") {
+    Dictation.forcedInputDeviceID = requestedDevice(CommandLine.arguments)
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     MainActor.assumeIsolated {
@@ -39,8 +51,9 @@ if CommandLine.arguments.contains("--miccheck") {
 
 if CommandLine.arguments.contains("--flowcheck") {
     let args = CommandLine.arguments
-    let audio = args.firstIndex(of: "--audio").map { args[$0 + 1] } ?? "/tmp/od_test.aiff"
-    let dev = args.firstIndex(of: "--device").flatMap { UInt32(args[$0 + 1]) }
+    // A flag given last, with no value after it, used to crash on the index.
+    let audio = args.firstIndex(of: "--audio").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "/tmp/od_test.aiff"
+    guard let dev = requestedDevice(args) else { print("Missing loopback --device"); exit(2) }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     Task { exit(await FlowCheck.run(audio: audio, device: dev)) }

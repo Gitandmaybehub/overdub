@@ -110,16 +110,16 @@ and use the signed app binary at
 for checks that need Accessibility or Microphone permissions.
 
     swift build
-    .build/debug/Overdub --selfcheck         # 12 shaping rules, no permissions needed
-    .build/debug/Overdub --clipcheck         # 21 history, pasteboard marker, secure-field, and permission checks (clears history.json; set OVERDUB_STATE_DIR for an isolated run)
+    .build/debug/Overdub --selfcheck         # 37 text and name checks, no permissions needed
+    .build/debug/Overdub --clipcheck         # 22 history, pasteboard marker, secure-field, atomic save, and permission checks (runs in a temp folder with a private pasteboard)
     .build/debug/Overdub --barcheck          # sample speech bar preview (--pin X,Y holds position)
     .build/debug/Overdub --barcheck --edges  # 8 bar fade in, layout, edge flip, and restart checks
     ~/Applications/Overdub.app/Contents/MacOS/Overdub --check
                                              # Accessibility, Microphone, and focused field
-    ~/Applications/Overdub.app/Contents/MacOS/Overdub --togglecheck
-                                             # 3 toggle guard checks (extra press during stop is ignored)
-    ~/Applications/Overdub.app/Contents/MacOS/Overdub --miccheck
-                                             # 4 checks: failed start releases mic, clean restart and stop
+    ~/Applications/Overdub.app/Contents/MacOS/Overdub --togglecheck --device N
+                                             # 3 headless toggle guard checks, use loopback
+    ~/Applications/Overdub.app/Contents/MacOS/Overdub --miccheck --device N
+                                             # 7 microphone release and restart checks, --device N for loopback
     OVERDUB_TEST_SINK=N ~/Applications/Overdub.app/Contents/MacOS/Overdub \
       --flowcheck --audio FILE --device ID   # real audio end-to-end into TextEdit
 
@@ -144,7 +144,7 @@ test never plays out loud. `--audio` defaults to `/tmp/od_test.aiff`.
 | Sources/Overdub/Clipboard.swift | 50-item dictation history persisted to owner-only JSON |
 | Sources/Overdub/ClipboardPanel.swift | floating search-and-paste window for dictation history |
 | Sources/Overdub/PermCheck.swift | `--check` permission diagnostic |
-| Sources/Overdub/SelfCheck.swift | `--selfcheck` (12 shaping rule checks) |
+| Sources/Overdub/SelfCheck.swift | `--selfcheck` (37 text and name checks) |
 | Sources/Overdub/ClipCheck.swift | `--clipcheck`, `--togglecheck`, and `--miccheck` |
 | Sources/Overdub/BarCheck.swift | `--barcheck`, `--pin`, and `--edges` |
 | Sources/Overdub/FlowCheck.swift | `--flowcheck` end-to-end audio test into TextEdit |

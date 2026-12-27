@@ -11,14 +11,21 @@ actor Dictation {
     private var transcriber: SpeechTranscriber?
     private var stream: AsyncStream<AnalyzerInput>.Continuation?
     private var engine: AVAudioEngine?
-    private var collected = ""
+    private var results: Task<String, Never>?
     private var converter: AVAudioConverter?
     /// finalizeAndFinishThroughEndOfInput never returns on an analyzer that was
     /// never started, and a start that throws leaves exactly that. Without this
     /// flag the cleanup path hangs instead of handing the microphone back.
     private var analyzerStarted = false
+    /// Bumped by every start and stop. A start that was waiting (on the mic
+    /// permission prompt, or on the teardown of the last session) when a stop
+    /// came in must not go on to open the microphone afterwards: that stop
+    /// already returned, so nothing would ever close it again.
+    private var generation = 0
 
-    /// Live feedback for the on screen bar. Called on the main actor.
+    /// Live feedback for the on screen bar. Not called on the main actor
+    /// (onLevel runs on the audio tap thread, onPartial on this actor);
+    /// callers hop to the main actor themselves.
     /// onLevel carries microphone peak 0 to 1, onPartial the words so far.
     private var onLevel: (@Sendable (Float) -> Void)?
     private var onPartial: (@Sendable (String) -> Void)?
@@ -37,6 +44,11 @@ actor Dictation {
     /// the tap is installed. That is the real shape of a late failure and the
     /// state that used to strand an open microphone. --miccheck uses it.
     nonisolated(unsafe) static var failAfterEngineForTest = false
+
+    /// Test hook: runs inside start's last wait, after the analyzer starts
+    /// and before the engine does. --miccheck lands a stop here, the window
+    /// a short sleep cannot hit reliably.
+    nonisolated(unsafe) static var whileStartingForTest: (@Sendable () async throws -> Void)?
 
     /// True while this actor holds a running audio engine. --miccheck reads it
     /// to prove a failed start hands the microphone back instead of leaving it
@@ -70,7 +82,11 @@ actor Dictation {
     }
 
     func start(locale: Locale = .current) async throws {
+        guard !Task.isCancelled else { return }
+        generation += 1
+        let mine = generation
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure.noMic }
+        guard mine == generation else { return }     // stopped while waiting
         // A start that threw half way left the microphone open: the engine
         // kept running with a tap on it, and the analyzer stayed live, because
         // only stop() ever tore those down and no stop follows a failed start.
@@ -82,7 +98,7 @@ actor Dictation {
         // engines have separate inputNodes, so a stranded tap cannot collide
         // with the next one (verified with two engines and two taps).
         await reset()
-        collected = ""
+        guard mine == generation else { return }     // stopped while waiting
 
         let want = Locale(identifier: locale.identifier(.bcp47))
         let t = SpeechTranscriber(locale: want, preset: .progressiveTranscription)
@@ -99,43 +115,56 @@ actor Dictation {
 
         // Volatile results arrive while the user is still talking, final ones
         // when a phrase settles. The bar shows both so it never looks stuck.
-        Task { [weak self] in
+        // Keep final words local to this reader. A stop drains its own
+        // reader even if another session starts before finalization ends.
+        results = Task { [weak self] in
+            var collected = ""
             do {
                 for try await result in t.results {
+                    guard !Task.isCancelled else { break }
                     let text = String(result.text.characters)
-                    if result.isFinal {
-                        await self?.append(text)
-                        await self?.emitPartial()
-                    } else {
-                        await self?.emitPartial(volatile: text)
-                    }
+                    if result.isFinal { collected += text }
+                    let caption = result.isFinal ? collected : collected + text
+                    await self?.emitPartial(caption, session: mine)
                 }
             } catch {
-                FileHandle.standardError.write("results stream error: \(error)\n".data(using: .utf8)!)
+                if !Task.isCancelled {
+                    FileHandle.standardError.write(Data("results stream error: \(error)\n".utf8))
+                }
             }
+            return collected.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         let e = AVAudioEngine()
         engine = e
         let input = e.inputNode
-        if let dev = Self.forcedInputDeviceID {
-            try? input.auAudioUnit.setDeviceID(dev)
-        }
-        let hwFormat = input.outputFormat(forBus: 0)
-
         // Anything that throws from here on has already stored engine and
         // stream on the actor, so it has to hand the microphone back rather
         // than leave a half built session for the next press to trip over.
         do {
-            try await finishStart(e, input, t, a, hwFormat, cont, inputStream, want)
+            if let dev = Self.forcedInputDeviceID {
+                try input.auAudioUnit.setDeviceID(dev)
+                guard input.auAudioUnit.deviceID == dev else { throw Failure.noMic }
+            }
+            let hwFormat = input.outputFormat(forBus: 0)
+            try await finishStart(mine, e, input, t, a, hwFormat, cont, inputStream, want)
         } catch {
+            // A start that was stopped while it waited no longer owns the
+            // actor's session: the stop already cleaned up, and a newer start
+            // may be live. Resetting here tore that one down mid sentence.
+            guard mine == generation else { return }
             await reset()
             throw error
         }
     }
 
     /// The half of start() that can fail once the engine exists.
-    private func finishStart(_ e: AVAudioEngine,
+    /// A stop that lands during any wait in here has already run reset() and
+    /// returned. Going on used to switch the input on after it, so the mic
+    /// light came on after the user had stopped. Each wait is followed by a
+    /// check, and a stale start drops its local engine instead.
+    private func finishStart(_ mine: Int,
+                             _ e: AVAudioEngine,
                              _ input: AVAudioInputNode,
                              _ t: SpeechTranscriber,
                              _ a: SpeechAnalyzer,
@@ -146,6 +175,7 @@ actor Dictation {
         guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [t]) else {
             throw Failure.locale(want.identifier(.bcp47))
         }
+        guard mine == generation else { return }     // stopped while waiting
         let conv = AVAudioConverter(from: hwFormat, to: analyzerFormat)
         converter = conv
 
@@ -161,9 +191,12 @@ actor Dictation {
         }
 
         try await a.prepareToAnalyze(in: analyzerFormat)
+        guard mine == generation else { return }     // stopped while waiting
         // prepareToAnalyze only warms the model. Without start() the analyzer
         // accepts audio and produces nothing.
         try await a.start(inputSequence: inputStream)
+        if let hook = Self.whileStartingForTest { try await hook() }
+        guard mine == generation else { return }     // stopped while waiting
         analyzerStarted = true
         e.prepare()
         try e.start()
@@ -174,37 +207,34 @@ actor Dictation {
     /// Puts the microphone back and drops every part of a session, whether it
     /// finished building or died half way. Safe to call when there is nothing
     /// to tear down, which is what makes it usable from both start and stop.
-    private func reset() async {
+    @discardableResult
+    private func reset() async -> String {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
         stream?.finish()
         stream = nil
-        // Only an analyzer that actually started can be finalised. On the
-        // half built path it is dropped instead, which releases it.
-        if analyzerStarted {
-            try? await analyzer?.finalizeAndFinishThroughEndOfInput()
-        }
+        let finishing = analyzerStarted ? analyzer : nil
+        let reader = results
+        results = nil
         analyzerStarted = false
         analyzer = nil
         transcriber = nil
         converter = nil
+        guard let finishing else { reader?.cancel(); return "" }
+        do { try await finishing.finalizeAndFinishThroughEndOfInput() }
+        catch { reader?.cancel() }
+        return await reader?.value ?? ""
     }
 
-    /// Stops the mic, waits for the last words, returns everything heard.
     func stop() async -> String {
-        await reset()
-        return collected.trimmingCharacters(in: .whitespacesAndNewlines)
+        generation += 1
+        return await reset()
     }
 
-    private func append(_ s: String) { collected += s }
-
-    /// Sends the words so far to the bar. A volatile phrase is appended to
-    /// what is already settled, so the caption reads as one sentence.
-    private func emitPartial(volatile: String = "") {
-        guard let sink = onPartial else { return }
-        let joined = (collected + volatile).trimmingCharacters(in: .whitespacesAndNewlines)
-        sink(joined)
+    private func emitPartial(_ caption: String, session: Int) {
+        guard session == generation else { return }
+        onPartial?(caption.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// Loudest sample in a buffer, which is what the waveform reacts to.
