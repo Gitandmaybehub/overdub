@@ -9,6 +9,7 @@ final class Overdub {
     private let dictation = Dictation()
     private var listening = false
     private var target: AXUIElement?
+    private var targetIsSecure = false
     private var context: EditContext?
     private let bar = SpeechBar()
     private var sourceApp = ""
@@ -54,7 +55,8 @@ final class Overdub {
             onState?("Turn on Overdub in Accessibility")
             return
         }
-        context = target.flatMap { FocusedField.read($0) }
+        targetIsSecure = target.map { FocusedField.isSecureField($0) } ?? false
+        context = targetIsSecure ? nil : target.flatMap { FocusedField.read($0) }
         listening = true
         session += 1
         onState?("Listening")
@@ -85,7 +87,10 @@ final class Overdub {
                 Task { @MainActor in self?.bar.level(l) }
             },
             partial: { [weak self] text in
-                Task { @MainActor in self?.bar.caption(text) }
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.bar.caption(self.targetIsSecure ? "" : text)
+                }
             })
     }
 
@@ -95,9 +100,13 @@ final class Overdub {
         // The field and context belong to this session. Reading them after an
         // await is a race, because a new press overwrites them.
         let field = target
+        let isSecure = targetIsSecure
+            || (field.map { FocusedField.isSecureField($0) } ?? false)
+            || (field == nil && (FocusedField.focusedElement().map { FocusedField.isSecureField($0) } ?? false))
         let ctx = context ?? EditContext(before: "", after: "")
         let app = sourceApp
         target = nil
+        targetIsSecure = false
         context = nil
         onState?("Thinking")
         bar.state(.thinking)
@@ -121,16 +130,19 @@ final class Overdub {
         if placed {
             onState?("Ready")
         } else {
-            Clipboard.shared.copy(entry: shaped)
+            Clipboard.shared.copy(entry: shaped, transient: true, concealed: isSecure)
             onState?("Copied, paste with Command V")
         }
 
         // Keep it, so the same phrase can be pasted again without saying it.
-        Clipboard.shared.add(shaped, app: app)
+        // Never write text dictated into a password or secure field to history.json.
+        if !isSecure {
+            Clipboard.shared.add(shaped, app: app)
+        }
 
         // A short green beat confirms the words landed, then the bar leaves.
         bar.state(.placed)
-        bar.caption(shaped)
+        bar.caption(isSecure ? "" : shaped)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
             guard let self, mine == self.session else { return }
             self.bar.hide()

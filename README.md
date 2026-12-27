@@ -52,7 +52,9 @@ check, cheapest first:
   filter, press Return or double-click to paste back into the app that was in
   front, or press Escape to close. Entries are deduplicated, kept newest first,
   and saved locally with owner-only permissions in
-  `~/Library/Application Support/Overdub/history.json`.
+  `~/Library/Application Support/Overdub/history.json`. Password and other
+  secure text fields (`AXSecureTextField`) are excluded from history and
+  marked transient and concealed if placed on the pasteboard.
 - **Menu bar controls**: Overdub runs as a menu bar microphone icon with no Dock
   icon and no main window. The icon turns red (`Listening`), orange (`...`),
   or yellow if Accessibility is off or an error occurs. The menu also has **Or
@@ -100,7 +102,7 @@ for checks that need Accessibility or Microphone permissions.
 
     swift build
     .build/debug/Overdub --selfcheck         # 12 shaping rules, no permissions needed
-    .build/debug/Overdub --clipcheck         # 13 history checks: order, dedupe, cap, disk, pasteboard, permissions (clears history.json)
+    .build/debug/Overdub --clipcheck         # 21 history, pasteboard marker, secure-field, and permission checks (clears history.json; set OVERDUB_STATE_DIR for an isolated run)
     .build/debug/Overdub --barcheck          # sample speech bar preview (--pin X,Y holds position)
     .build/debug/Overdub --barcheck --edges  # 8 bar fade in, layout, edge flip, and restart checks
     ~/Applications/Overdub.app/Contents/MacOS/Overdub --check

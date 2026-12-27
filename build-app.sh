@@ -31,14 +31,14 @@ ENT="$(dirname "$0")/Resources/Overdub.entitlements"
 
 if [ -n "$IDENTITY" ]; then
   codesign --force --sign "$IDENTITY" \
-    --identifier com.christiangiangrande.Overdub \
+    --identifier io.github.gitandmaybehub.overdub \
     --options runtime \
     --entitlements "$ENT" \
     "$APP"
   echo "signed with identity $IDENTITY"
 else
   codesign --force --sign - \
-    --identifier com.christiangiangrande.Overdub \
+    --identifier io.github.gitandmaybehub.overdub \
     --entitlements "$ENT" \
     "$APP"
   echo "ad hoc signed: Accessibility must be re-granted after each rebuild"
