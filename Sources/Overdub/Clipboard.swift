@@ -12,13 +12,14 @@ final class Clipboard {
         let at: Date
     }
 
-    static let shared = Clipboard()
+    static let shared = Clipboard(folder: Clipboard.stateDirectory())
     static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
     private(set) var entries: [Entry] = []
     private let limit = 50
     let url: URL
+    private let board: NSPasteboard
 
     var onChange: (() -> Void)?
 
@@ -31,8 +32,12 @@ final class Clipboard {
             .appendingPathComponent("Overdub", isDirectory: true)
     }
 
-    private init() {
-        let dir = Self.stateDirectory()
+    /// The app uses the shared store. --clipcheck builds its own on a temp
+    /// folder and a private pasteboard, because it clears the store it is
+    /// given, and on the shared one that wiped the real dictation history and
+    /// replaced whatever was on the clipboard.
+    init(folder dir: URL, board: NSPasteboard = .general) {
+        self.board = board
         try? FileManager.default.createDirectory(
             at: dir,
             withIntermediateDirectories: true,
@@ -57,8 +62,7 @@ final class Clipboard {
     }
 
     private func writeToPasteboard(_ text: String, transient: Bool, concealed: Bool) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
+        board.clearContents()
         let item = NSPasteboardItem()
         item.setString(text, forType: .string)
         if transient {
@@ -67,7 +71,7 @@ final class Clipboard {
         if concealed {
             item.setData(Data(), forType: Self.concealedType)
         }
-        pb.writeObjects([item])
+        board.writeObjects([item])
     }
 
     /// Puts an entry on the system pasteboard and pastes it into whatever
@@ -79,8 +83,7 @@ final class Clipboard {
         let concealed = el.map { FocusedField.isSecureField($0) } ?? false
         writeToPasteboard(entry.text, transient: true, concealed: concealed)
 
-        if let el, FocusedField.write(entry.text, to: el) { return }
-        _ = FocusedField.typeText(entry.text)
+        if let el { _ = FocusedField.write(entry.text, to: el) }
     }
 
     func copy(_ entry: Entry, transient: Bool = true, concealed: Bool = false) {

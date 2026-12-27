@@ -27,7 +27,11 @@ fi
 
 # The microphone entitlement is required under hardened runtime. Without it
 # macOS denies audio input silently and never shows the permission prompt.
-ENT="$(dirname "$0")/Resources/Overdub.entitlements"
+# The script already moved into its own folder above, so the path is local.
+# "$(dirname "$0")" here pointed at the wrong place when the script was run
+# from another folder (for example, ./overdub/build-app.sh), and signing failed after the
+# running copy was already quit and its binary replaced.
+ENT="Resources/Overdub.entitlements"
 
 if [ -n "$IDENTITY" ]; then
   codesign --force --sign "$IDENTITY" \
