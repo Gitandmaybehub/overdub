@@ -80,7 +80,7 @@ actor Dictation {
         //
         // It is not a crash: every start builds its own AVAudioEngine, and two
         // engines have separate inputNodes, so a stranded tap cannot collide
-        // with the next one. Checked on this Mac, two engines, two taps, no trap.
+        // with the next one (verified with two engines and two taps).
         await reset()
         collected = ""
 

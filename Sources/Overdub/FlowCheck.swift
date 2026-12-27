@@ -19,7 +19,7 @@ enum FlowCheck {
     private static func play(_ audio: String) {
         guard let sink = ProcessInfo.processInfo.environment["OVERDUB_TEST_SINK"] else {
             print("   set OVERDUB_TEST_SINK to a silent ffmpeg audiotoolbox index")
-            print("   (find it with the loopback probe; this Mac uses 3)")
+            print("   (find it with the loopback probe)")
             return
         }
         let p = Process()

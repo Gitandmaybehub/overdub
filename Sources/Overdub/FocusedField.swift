@@ -59,9 +59,25 @@ enum FocusedField {
         return nil
     }
 
-    /// The text around the caret. Nil when the field will not talk to us,
-    /// which is the signal to fall back to plain typing.
+    /// True when the element is a password or other secure input field.
+    /// Checks both role and subrole because macOS exposes NSSecureTextField
+    /// with role AXTextField and subrole AXSecureTextField, while some apps
+    /// report AXSecureTextField directly as the role.
+    static func isSecureField(role: String?, subrole: String?) -> Bool {
+        role == kAXSecureTextFieldSubrole || subrole == kAXSecureTextFieldSubrole
+    }
+
+    static func isSecureField(_ el: AXUIElement) -> Bool {
+        isSecureField(
+            role: attr(el, kAXRoleAttribute) as? String,
+            subrole: attr(el, kAXSubroleAttribute) as? String
+        )
+    }
+
+    /// The text around the caret. Nil when the field is a secure input or will
+    /// not talk to us, which is the signal to fall back to plain typing.
     static func read(_ el: AXUIElement) -> EditContext? {
+        if isSecureField(el) { return nil }
         guard let full = attr(el, kAXValueAttribute) as? String else { return nil }
         guard let rangeVal = attr(el, kAXSelectedTextRangeAttribute) else { return nil }
 

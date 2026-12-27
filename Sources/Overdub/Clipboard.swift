@@ -13,17 +13,26 @@ final class Clipboard {
     }
 
     static let shared = Clipboard()
+    static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
     private(set) var entries: [Entry] = []
     private let limit = 50
-    private let url: URL
+    let url: URL
 
     var onChange: (() -> Void)?
 
-    private init() {
-        let dir = FileManager.default
+    private static func stateDirectory() -> URL {
+        if let env = ProcessInfo.processInfo.environment["OVERDUB_STATE_DIR"], !env.isEmpty {
+            return URL(fileURLWithPath: (env as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Overdub", isDirectory: true)
+    }
+
+    private init() {
+        let dir = Self.stateDirectory()
         try? FileManager.default.createDirectory(
             at: dir,
             withIntermediateDirectories: true,
@@ -47,25 +56,40 @@ final class Clipboard {
         onChange?()
     }
 
+    private func writeToPasteboard(_ text: String, transient: Bool, concealed: Bool) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        if transient {
+            item.setData(Data(), forType: Self.transientType)
+        }
+        if concealed {
+            item.setData(Data(), forType: Self.concealedType)
+        }
+        pb.writeObjects([item])
+    }
+
     /// Puts an entry on the system pasteboard and pastes it into whatever
     /// has focus, so a pick from the list lands where the user is typing.
+    /// Marks the pasteboard write transient (and concealed for secure fields)
+    /// so clipboard managers do not record temporary swaps or sensitive text.
     func paste(_ entry: Entry) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.text, forType: .string)
+        let el = FocusedField.focusedElement()
+        let concealed = el.map { FocusedField.isSecureField($0) } ?? false
+        writeToPasteboard(entry.text, transient: true, concealed: concealed)
 
-        if let el = FocusedField.focusedElement(), FocusedField.write(entry.text, to: el) { return }
+        if let el, FocusedField.write(entry.text, to: el) { return }
         _ = FocusedField.typeText(entry.text)
     }
 
-    func copy(_ entry: Entry) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.text, forType: .string)
+    func copy(_ entry: Entry, transient: Bool = true, concealed: Bool = false) {
+        writeToPasteboard(entry.text, transient: transient, concealed: concealed)
     }
 
     /// Same, for text that has no history row yet.
-    func copy(entry text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    func copy(entry text: String, transient: Bool = true, concealed: Bool = false) {
+        writeToPasteboard(text, transient: transient, concealed: concealed)
     }
 
     func clear() {
@@ -83,11 +107,47 @@ final class Clipboard {
     private func save() {
         guard let data = try? JSONEncoder().encode(entries) else { return }
         // ponytail: whole file rewrite. 50 short strings, not worth a database.
-        // Dictated text is whatever the user said, so it is owner only.
-        // An atomic write replaces the file, which drops the old mode, so the
-        // permissions are reapplied every time.
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600],
-                                               ofItemAtPath: url.path)
+        // Dictated text is whatever the user said, so write through an
+        // exclusive 0600 temp file and rename atomically into the 0700 folder.
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700],
+                                               ofItemAtPath: dir.path)
+        let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(getpid()).\(UUID().uuidString).tmp")
+        let fd = open(tmp.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else { return }
+        var closed = false
+        defer {
+            if !closed { close(fd) }
+        }
+        guard fchmod(fd, mode_t(0o600)) == 0 else {
+            unlink(tmp.path)
+            return
+        }
+        let ok: Bool = data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return true }
+            var written = 0
+            while written < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                written += n
+            }
+            return true
+        }
+        guard ok, fsync(fd) == 0 else {
+            unlink(tmp.path)
+            return
+        }
+        closed = true
+        guard close(fd) == 0, rename(tmp.path, url.path) == 0 else {
+            unlink(tmp.path)
+            return
+        }
     }
 }
