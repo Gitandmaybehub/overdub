@@ -7,11 +7,25 @@ import AppKit
 final class Overdub {
 
     private let dictation = Dictation()
+    private var pendingStart: Task<Void, Never>?
     private var listening = false
     private var target: AXUIElement?
     private var targetIsSecure = false
     private var context: EditContext?
-    private let bar = SpeechBar()
+    private let bar: SpeechBar?
+    private let testClipboard: Clipboard?
+    private var clipboard: Clipboard { testClipboard ?? .shared }
+
+    init(testClipboard: Clipboard? = nil, headlessToggleCheck: Bool = false) {
+        self.testClipboard = testClipboard
+        bar = headlessToggleCheck ? nil : SpeechBar()
+    }
+
+    func settledForToggleCheck() async -> Bool {
+        await pendingStart?.value
+        let running = await dictation.holdsMicrophone
+        return !listening && !stopping && !running
+    }
     private var sourceApp = ""
     /// Each press gets a number. A stop that finishes after the next press
     /// must not write text or hide the bar that belongs to the new session.
@@ -34,6 +48,7 @@ final class Overdub {
         guard !stopping else { return }        // a press during the handoff
         if listening {
             stopping = true
+            pendingStart?.cancel()
             Task {
                 await stop()
                 stopping = false
@@ -49,8 +64,8 @@ final class Overdub {
         // Permission is checked here, not at launch, because macOS grants it
         // while the app is already running. AXIsProcessTrusted can report true
         // while reads still fail, so the real test is reaching an element.
-        target = FocusedField.focusedElement()
-        if target == nil, !FocusedField.hasPermission {
+        target = bar == nil ? nil : FocusedField.focusedElement()
+        if bar != nil, target == nil, !FocusedField.hasPermission {
             FocusedField.requestPermission()
             onState?("Turn on Overdub in Accessibility")
             return
@@ -60,21 +75,24 @@ final class Overdub {
         listening = true
         session += 1
         onState?("Listening")
-        sourceApp = FocusedField.frontAppName()
+        sourceApp = bar == nil ? "" : FocusedField.frontAppName()
 
-        bar.show()
-        bar.state(.listening)
-        bar.caption("")
+        bar?.show()
+        bar?.state(.listening)
+        bar?.caption("")
 
-        Task {
+        let mine = session
+        pendingStart = Task {
             if !observersWired {
                 observersWired = true
                 await dictationObservers()
             }
+            guard mine == session, listening, !stopping, !Task.isCancelled else { return }
             do { try await dictation.start() }
             catch {
+                guard mine == session, !stopping, !Task.isCancelled else { return }
                 listening = false
-                self.bar.hide()
+                self.bar?.hide()
                 onState?(error.localizedDescription)
             }
         }
@@ -84,12 +102,12 @@ final class Overdub {
     private func dictationObservers() async {
         await dictation.observe(
             level: { [weak self] l in
-                Task { @MainActor in self?.bar.level(l) }
+                Task { @MainActor in self?.bar?.level(l) }
             },
             partial: { [weak self] text in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.bar.caption(self.targetIsSecure ? "" : text)
+                    self.bar?.caption(self.targetIsSecure ? "" : text)
                 }
             })
     }
@@ -109,11 +127,11 @@ final class Overdub {
         targetIsSecure = false
         context = nil
         onState?("Thinking")
-        bar.state(.thinking)
+        bar?.state(.thinking)
         let heard = await dictation.stop()
         guard mine == session else { return }        // a newer press owns the bar
-        guard !heard.isEmpty else {
-            bar.hide()
+        guard bar != nil, !heard.isEmpty else {
+            bar?.hide()
             onState?("Ready")
             return
         }
@@ -125,27 +143,28 @@ final class Overdub {
 
         // If the words cannot be placed they must not vanish silently. The
         // clipboard keeps them either way, so say so and leave them pasteable.
-        let placed = (field.map { FocusedField.write(shaped, to: $0) } ?? false)
-            || FocusedField.typeText(shaped)
+        let placed = field.map { FocusedField.write(shaped, to: $0) } ?? false
         if placed {
             onState?("Ready")
         } else {
-            Clipboard.shared.copy(entry: shaped, transient: true, concealed: isSecure)
+            clipboard.copy(entry: shaped, transient: true, concealed: isSecure)
             onState?("Copied, paste with Command V")
         }
 
         // Keep it, so the same phrase can be pasted again without saying it.
         // Never write text dictated into a password or secure field to history.json.
         if !isSecure {
-            Clipboard.shared.add(shaped, app: app)
+            clipboard.add(shaped, app: app)
         }
 
+        guard placed else { bar?.hide(); return }
+
         // A short green beat confirms the words landed, then the bar leaves.
-        bar.state(.placed)
-        bar.caption(isSecure ? "" : shaped)
+        bar?.state(.placed)
+        bar?.caption(isSecure ? "" : shaped)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
             guard let self, mine == self.session else { return }
-            self.bar.hide()
+            self.bar?.hide()
         }
     }
 
@@ -157,7 +176,7 @@ final class Overdub {
         // Only a lone lowercase word in mid sentence can be a missed proper noun.
         guard let word = TextShape.properNounCandidate(in: quick, before: ctx.before) else { return quick }
 
-        if await ProperNoun.check(word, sentence: ctx.before + word + ctx.after) {
+        if await ProperNoun.check(word, shaped: quick, in: ctx) {
             return TextShape.fit(spoken: heard, in: ctx, isProperNoun: { _, _ in true })
         }
         return quick

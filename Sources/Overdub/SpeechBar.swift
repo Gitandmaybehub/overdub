@@ -136,7 +136,6 @@ final class SpeechBar {
     /// Test hooks: drive the placement rules without moving the real pointer.
     func place(near point: NSPoint) { move(to: point) }
     var frameForTest: NSRect? { panel?.frame }
-    var isVisibleForTest: Bool { panel?.isVisible ?? false }
     var animationKeysForTest: [String] { view?.layer?.animationKeys() ?? [] }
 
     /// Keeps the capsule beside the pointer and on the screen it is on.

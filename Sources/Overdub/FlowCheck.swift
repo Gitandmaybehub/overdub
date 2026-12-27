@@ -1,6 +1,5 @@
 import AppKit
 import ApplicationServices
-import CoreAudio
 
 /// Drives the shipping Overdub flow with real audio: bar appears, words are
 /// heard, text is shaped and written into TextEdit, history records it.
@@ -45,7 +44,8 @@ enum FlowCheck {
         _ = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, sentence as CFTypeRef)
         var r = CFRange(location: 28, length: 4)
         guard let axr = AXValueCreate(.cfRange, &r) else { return 1 }
-        _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, axr)
+        guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, axr) == .success,
+              FocusedField.read(field)?.replaced == "cake" else { print("FAIL: selection"); return 1 }
         app.activate()
         try? await Task.sleep(for: .milliseconds(400))
 
@@ -54,7 +54,14 @@ enum FlowCheck {
         // Repeating a phrase moves it to the top instead of duplicating, so
         // count is the wrong signal. Check that the newest entry is this run.
         let startedAt = Date()
-        let core = Overdub()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let board = NSPasteboard.withUniqueName()
+        defer {
+            board.releaseGlobally()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let clip = Clipboard(folder: folder, board: board)
+        let core = Overdub(testClipboard: clip)
         core.onState = { print("   state: \($0)") }
 
         core.toggle()                                  // start listening
@@ -62,6 +69,7 @@ enum FlowCheck {
         // ffmpeg starts instantly where afplay used to dawdle.
         try? await Task.sleep(for: .milliseconds(1800))
 
+        guard core.isListening else { print("FAIL: input did not start"); return 1 }
         let bars = barOnScreen()
         print("bar visible while listening = \(bars)")
 
@@ -87,13 +95,13 @@ enum FlowCheck {
             : ""
         // A multi word clip is a valid insert, so only the first character
         // and the trailing punctuation are the shaping contract.
-        let shaped = ok && word.first?.isLowercase == true && !word.hasSuffix(".")
+        let shaped = ok && got != sentence && word.first?.isLowercase == true && !word.hasSuffix(".")
         print("\(shaped ? "ok" : "FAIL") replacement landed shaped, not capitalised or punctuated")
         print("   \(got)")
         if !shaped { print("   the replaced word was \"\(word)\"") }
 
-        let top = Clipboard.shared.entries.first
-        let logged = (top?.at ?? .distantPast) >= startedAt && !(top?.text.isEmpty ?? true)
+        let top = clip.entries.first
+        let logged = (top?.at ?? .distantPast) >= startedAt && top?.text == word && !word.isEmpty
         print("\(logged ? "ok" : "FAIL") history recorded this run")
         if let t = top {
             print("   newest: \"\(t.text)\" from \(t.app), \(String(format: "%.1f", t.at.timeIntervalSince(startedAt)))s into the run")
