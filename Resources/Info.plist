@@ -7,7 +7,7 @@
     <key>CFBundleDisplayName</key>
     <string>Overdub</string>
     <key>CFBundleIdentifier</key>
-    <string>com.christiangiangrande.Overdub</string>
+    <string>io.github.gitandmaybehub.overdub</string>
     <key>CFBundleExecutable</key>
     <string>Overdub</string>
     <key>CFBundlePackageType</key>

@@ -34,21 +34,32 @@ enum ClipCheck {
         expect(clip.entries.first?.text == "phrase 59", "cap keeps the newest")
 
         // It has to survive a quit, so the file must hold what memory holds.
-        let dir = FileManager.default
-            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Overdub/history.json")
+        let dir = clip.url
         let onDisk = (try? Data(contentsOf: dir)).flatMap {
             try? JSONDecoder().decode([Clipboard.Entry].self, from: $0)
         }
         expect(onDisk?.count == 50, "written to disk (\(onDisk?.count ?? -1))")
         expect(onDisk?.first?.text == "phrase 59", "disk order matches memory")
 
-        // The pasteboard is what a paste actually reads.
+        // The pasteboard is what a paste actually reads, and transient/concealed
+        // markers tell clipboard managers not to record temporary or secret text.
         if let top = clip.entries.first {
             clip.copy(top)
-            let got = NSPasteboard.general.string(forType: .string)
+            let pb = NSPasteboard.general
+            let got = pb.string(forType: .string)
             expect(got == "phrase 59", "copy reaches the pasteboard")
+            expect(pb.types?.contains(Clipboard.transientType) == true, "copy sets TransientType")
+            expect(pb.types?.contains(Clipboard.concealedType) != true, "normal copy omits ConcealedType")
+
+            clip.copy(entry: "temporary-secret", transient: true, concealed: true)
+            expect(pb.types?.contains(Clipboard.transientType) == true, "secure copy sets TransientType")
+            expect(pb.types?.contains(Clipboard.concealedType) == true, "secure copy sets ConcealedType")
         }
+
+        // Secure field detection covers both AXRole and AXSubrole.
+        expect(FocusedField.isSecureField(role: "AXSecureTextField", subrole: nil), "detects AXSecureTextField role")
+        expect(FocusedField.isSecureField(role: "AXTextField", subrole: "AXSecureTextField"), "detects AXSecureTextField subrole")
+        expect(!FocusedField.isSecureField(role: "AXTextField", subrole: nil), "normal text field is not secure")
 
         clip.clear()
         expect(clip.entries.isEmpty, "clear empties it")
@@ -57,9 +68,11 @@ enum ClipCheck {
         let fm = FileManager.default
         let fileMode = (try? fm.attributesOfItem(atPath: dir.path)[.posixPermissions] as? Int)
         expect(fileMode == 0o600, "history file is owner only (got \(String(fileMode ?? -1, radix: 8)))")
-        let dirMode = (try? fm.attributesOfItem(
-            atPath: dir.deletingLastPathComponent().path)[.posixPermissions] as? Int)
+        let parentDir = dir.deletingLastPathComponent()
+        let dirMode = (try? fm.attributesOfItem(atPath: parentDir.path)[.posixPermissions] as? Int)
         expect(dirMode == 0o700, "history folder is owner only (got \(String(dirMode ?? -1, radix: 8)))")
+        let files = (try? fm.contentsOfDirectory(atPath: parentDir.path)) ?? []
+        expect(files == ["history.json"], "atomic save leaves no temp files")
 
         print(fails == 0 ? "\nclipboard: all passed" : "\nclipboard: \(fails) FAILED")
         return fails == 0 ? 0 : 1
